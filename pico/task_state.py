@@ -8,11 +8,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
 
+# 运行状态分为：completed、running、stopped、failed
 STATUS_RUNNING = "running"
 STATUS_COMPLETED = "completed"
 STATUS_STOPPED = "stopped"
 STATUS_FAILED = "failed"
-
+# Stop_Reason 表示从 running 进入终态的具体原因，不止服务于 Stopped
+# STOP_REASON_STEP_LIMIT_REACHED 是工具调用步数上限
+# STOP_REASON_RETRY_LIMIT_REACHED 是模型调用轮数上限
 STOP_REASON_FINAL_ANSWER_RETURNED = "final_answer_returned"
 STOP_REASON_STEP_LIMIT_REACHED = "step_limit_reached"
 STOP_REASON_RETRY_LIMIT_REACHED = "retry_limit_reached"
@@ -37,6 +40,8 @@ class TaskState:
     final_answer: str = ""
     checkpoint_id: str = ""
     resume_status: str = ""
+    # resume_status 是“对当前恢复点的有效性评估”；恢复点本身是 checkpoint，
+    # resume_state 告诉系统和模型这个 checkpoint 是完整可用、部分过期、环境不匹配，还是不存在。
 
     @classmethod
     def create(cls, task_id, user_request, run_id=""):

@@ -22,8 +22,11 @@ from .task_state import TaskState
 from . import tools as toolkit
 from .workspace import IGNORED_PATH_NAMES, MAX_HISTORY, WorkspaceContext, clip, now
 
+# 敏感信息识别和脱敏
 SENSITIVE_ENV_NAME_MARKERS = ("API_KEY", "TOKEN", "SECRET", "PASSWORD")
 REDACTED_VALUE = "<redacted>"
+
+# Run_Shell 执行命令时允许继承到子进程里的环境变量白名单。
 DEFAULT_SHELL_ENV_ALLOWLIST = ("HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "PWD", "SHELL", "TERM", "TMPDIR", "TMP", "TEMP", "USER")
 DEFAULT_FEATURE_FLAGS = {
     "memory": True,
@@ -31,14 +34,19 @@ DEFAULT_FEATURE_FLAGS = {
     "context_reduction": True,
     "prompt_cache": True,
 }
+
+# 数据结构版本标识
 CHECKPOINT_SCHEMA_VERSION = "phase1-v1"
 CHECKPOINT_NONE_STATUS = "no-checkpoint"
 CHECKPOINT_FULL_VALID_STATUS = "full-valid"
 CHECKPOINT_PARTIAL_STALE_STATUS = "partial-stale"
 CHECKPOINT_WORKSPACE_MISMATCH_STATUS = "workspace-mismatch"
 CHECKPOINT_SCHEMA_MISMATCH_STATUS = "schema-mismatch"
+
+# 识别长期记忆的意图
 DURABLE_MEMORY_INTENT_PATTERN = re.compile(r"(?i)\b(capture|remember|save|store|persist|note)\b")
 DURABLE_MEMORY_INTENT_ZH_PATTERN = re.compile(r"(记住|保存|记录|沉淀|长期记忆|持久记忆)")
+# 从最终回答中提取结构化长期记忆，并决定写入哪个 topic
 DURABLE_MEMORY_LINE_PATTERNS = (
     ("project-conventions", re.compile(r"(?i)^Project convention:\s*(.+)$")),
     ("key-decisions", re.compile(r"(?i)^Decision:\s*(.+)$")),
@@ -49,6 +57,7 @@ DURABLE_MEMORY_LINE_PATTERNS = (
     ("dependency-facts", re.compile(r"^依赖：\s*(.+)$")),
     ("user-preferences", re.compile(r"^偏好：\s*(.+)$")),
 )
+# 长期记忆写入前的敏感信息过滤
 SECRET_SHAPED_TEXT_PATTERN = re.compile(r"(?i)(\b(api[_ -]?key|token|secret|password)\b|sk-[A-Za-z0-9_-]{6,})")
 
 
@@ -161,6 +170,10 @@ class Pico:
         )
 
     def _ensure_session_shape(self):
+        """
+            确保 session 里关键字段存在且格式正确
+            history、memory、checkpoints、runtime_identity、resume_state
+        """
         self.session.setdefault("history", [])
         self.session.setdefault("memory", memorylib.default_memory_state())
         checkpoints = self.session.setdefault("checkpoints", {})
@@ -197,6 +210,7 @@ class Pico:
         return self.session["checkpoints"]
 
     def current_checkpoint(self):
+        """根据 current_id 拿到最新的 checkpoint"""
         state = self.checkpoint_state()
         checkpoint_id = str(state.get("current_id", "")).strip()
         if not checkpoint_id:
@@ -204,11 +218,17 @@ class Pico:
         return state.get("items", {}).get(checkpoint_id)
 
     def invalidate_stale_memory(self):
+        """使过期的文件摘要失效"""
         invalidated = self.memory.invalidate_stale_file_summaries()
         self.session["memory"] = self.memory.to_dict()
         return invalidated
 
     def evaluate_resume_state(self):
+        """
+            评估当前 checkpoint 是否仍然有效
+            schema mismatch > partial stale > workspace mismatch 
+            > full valid > no checkpoint
+        """
         previous_resume_state = dict(self.session.get("resume_state", {}) or {})
         invalidated = self.invalidate_stale_memory()
         checkpoint = self.current_checkpoint()
@@ -271,6 +291,7 @@ class Pico:
         return resume_state
 
     def render_checkpoint_text(self):
+        """渲染 Checkpoint 文本，包括 当前目标、当前卡点、关键文件、下一步动作"""
         checkpoint = self.current_checkpoint()
         if not checkpoint:
             return ""
@@ -307,6 +328,7 @@ class Pico:
         return toolkit.build_tool_registry(self)
 
     def tool_signature(self):
+        """工具签名（工具列表的稳定哈希）"""
         payload = []
         for name in sorted(self.tools):
             tool = self.tools[name]
@@ -321,6 +343,7 @@ class Pico:
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
     def build_prefix(self):
+        """Prefix： Agent角色定义及行为约束、工具清单及调用格式、工作区摘要"""
         tool_lines = []
         for name, tool in self.tools.items():
             fields = ", ".join(f"{key}: {value}" for key, value in tool["schema"].items())
@@ -383,6 +406,7 @@ class Pico:
         self.prefix = prefix_state.text
 
     def refresh_prefix(self, force=False):
+        """若工作区状态发生变化，则重建 prefix"""
         previous_hash = getattr(getattr(self, "prefix_state", None), "hash", None)
         previous_workspace_fingerprint = getattr(getattr(self, "prefix_state", None), "workspace_fingerprint", None)
 
@@ -409,6 +433,11 @@ class Pico:
         return self.memory.render_memory_text()
 
     def history_text(self):
+        """
+            渲染历史记录：
+            6条最近历史、老的 read_file 重复读同一文件只读一次
+            老的工具调用压缩成短摘要、普通对话直接截断
+        """
         history = self.session["history"]
         if not history:
             return "- empty"
@@ -435,6 +464,7 @@ class Pico:
         return clip("\n".join(lines), MAX_HISTORY)
 
     def feature_enabled(self, name):
+        """判断功能开关是否打开"""
         return bool(self.feature_flags.get(str(name), False))
 
     def prompt(self, user_message):
@@ -442,6 +472,7 @@ class Pico:
         return prompt
 
     def record(self, item):
+        """历史记录存到 Session"""
         self.session["history"].append(item)
         self.session_path = self.session_store.save(self.session)
 
@@ -493,6 +524,7 @@ class Pico:
         return text
 
     def redact_artifact(self, value, key=None):
+        """递归地脱敏一个数据结构中的敏感信息"""
         if key and self.is_secret_env_name(key):
             return REDACTED_VALUE
         if isinstance(value, dict):
@@ -525,6 +557,7 @@ class Pico:
         return metadata
 
     def _build_prompt_and_metadata(self, user_message):
+        """构建 prompt 和相关元数据"""
         refresh = self.refresh_prefix()
         self.resume_state = self.evaluate_resume_state()
         prompt, metadata = self.context_manager.build(user_message)
@@ -557,6 +590,7 @@ class Pico:
         return prompt, metadata
 
     def emit_trace(self, task_state, event, payload=None):
+        """记录一个事件到 trace 里"""
         payload = self.redact_artifact(payload or {})
         payload["event"] = event
         payload["created_at"] = now()
@@ -565,6 +599,7 @@ class Pico:
         return payload
 
     def capture_workspace_snapshot(self):
+        """给当前工作区里的文件生成一份内容快照"""
         snapshot = {}
         for path in self.root.rglob("*"):
             try:
@@ -583,6 +618,7 @@ class Pico:
 
     @staticmethod
     def diff_workspace_snapshots(before, after):
+        """对比两个工作区快照，找出新增、删除、修改的文件路径"""
         changed_paths = []
         summaries = []
         all_paths = sorted(set(before) | set(after))
@@ -599,6 +635,13 @@ class Pico:
         return changed_paths, summaries
 
     def create_checkpoint(self, task_state, user_message, trigger):
+        """
+            创建 Checkpoint：
+            当前目标 <- 用户最新输入
+            当前卡点 <- 任务状态里的 stop_reason
+            关键文件 <- 工作记忆里最近读写过的文件列表
+            下一步动作 <- 根据任务状态推断
+        """
         state = self.checkpoint_state()
         current = self.current_checkpoint()
         checkpoint_id = "ckpt_" + uuid.uuid4().hex[:8]
@@ -631,6 +674,7 @@ class Pico:
         return checkpoint
 
     def infer_next_step(self, task_state):
+        """根据任务状态推断下一步动作的提示文本："""
         if task_state.status == "completed":
             return "No next step recorded."
         if task_state.stop_reason == "step_limit_reached":
@@ -674,9 +718,14 @@ class Pico:
             self.memory.invalidate_file_summary(canonical_path)
 
     def note_tool(self, name, args, result):
+        """
+            沉淀高价值工具结果：最近文件、文件摘要、读文件摘要 note 
+            -> working memory / file_summaries / episodic_notes
+        """
         self.update_memory_after_tool(name, args, result)
 
     def record_process_note_for_tool(self, name, metadata):
+        """沉淀工具调用失败后的提示 -> Episodic Notes"""
         status = str(metadata.get("tool_status", "")).strip()
         if status not in {"partial_success", "error", "rejected"}:
             return
@@ -693,6 +742,7 @@ class Pico:
         self.session["memory"] = self.memory.to_dict()
 
     def reject_durable_reason(self, note_text):
+        """防止把空内容、密钥、临时任务状态、工具日志噪声写进长期记忆"""
         text = str(note_text or "").strip()
         lowered = text.lower()
         if not text:
@@ -721,6 +771,7 @@ class Pico:
         return ""
 
     def extract_durable_promotions(self, user_message, final_answer):
+        """根据用户意图（关键词匹配）提取长期记忆内容（项目约定、关键决策、依赖事实、用户偏好）"""
         user_text = str(user_message or "")
         if not (DURABLE_MEMORY_INTENT_PATTERN.search(user_text) or DURABLE_MEMORY_INTENT_ZH_PATTERN.search(user_text)):
             return [], []
@@ -745,6 +796,7 @@ class Pico:
         return promotions, rejections
 
     def promote_durable_memory(self, user_message, final_answer):
+        """根据用户意图（关键词匹配）沉淀长期记忆（项目约定、关键决策、依赖事实、用户偏好）"""
         promotions, rejections = self.extract_durable_promotions(user_message, final_answer)
         promoted, superseded = self.memory.promote_durable(promotions)
         self.session["memory"] = self.memory.to_dict()
@@ -1196,6 +1248,13 @@ class Pico:
         return toolkit.tool_delegate(self, args)
 
     def approve(self, name, args):
+        """
+            审批策略：
+            - read_only：只读模式，拒绝所有写操作
+            - auto：默认，自动批准所有调用
+            - never：不批准任何调用
+            - ask: 询问用户是否批准
+        """
         if self.read_only:
             return False
         if self.approval_policy == "auto":
@@ -1262,6 +1321,7 @@ class Pico:
 
     @staticmethod
     def retry_notice(problem=None):
+        """给模型的重试提示。它既是对模型输出问题的反馈，也是下一轮输出预期的引导。"""
         prefix = "Runtime notice"
         if problem:
             prefix += f": {problem}"
@@ -1329,6 +1389,7 @@ class Pico:
         return text[start:end]
 
     def reset(self):
+        """重置会话状态。"""
         self.session["history"] = []
         self.session["memory"].clear()
         self.session["memory"].update(memorylib.default_memory_state())

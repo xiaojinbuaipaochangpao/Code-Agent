@@ -52,6 +52,7 @@ DEFAULT_OPENAI_MODEL = "gpt-5.4"
 DEFAULT_OPENAI_BASE_URL = "https://www.right.codes/codex/v1"
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6"
 DEFAULT_ANTHROPIC_BASE_URL = "https://www.right.codes/claude/v1"
+# 遗弃的环境变量名，之前版本里用这个变量来补充 secret env names，现在改了名字，但保留兼容。
 LEGACY_SECRET_ENV_NAMES_VAR = "MINI_CODING_AGENT_SECRET_ENV_NAMES"
 SECRET_ENV_NAMES_VAR = "PICO_SECRET_ENV_NAMES"
 
@@ -78,6 +79,7 @@ def _effective_model(args, provider):
 
 
 def _first_env(*names):
+    """在多个环境变量名里，返回第一个有值的环境变量的值。"""
     for name in names:
         value = os.environ.get(name)
         if value:
@@ -86,6 +88,12 @@ def _first_env(*names):
 
 
 def _configured_secret_names(args):
+    # secret env names 的来源优先级：
+    # 1. DEFAULT_SECRET_ENV_NAMES 里的默认名单
+    # 2. 用户通过 --secret-env-name 显式传入的名单
+    # 3. SECRET_ENV_NAMES_VAR 环境变量里逗号分隔的名单
+    # 4. LEGACY_SECRET_ENV_NAMES_VAR 环境变量里逗号分隔的名单（兼容之前版本）
+    # 最终结果是一个去重、统一大写的名单列表。
     configured_secret_names = set(DEFAULT_SECRET_ENV_NAMES)
     configured_secret_names.update(str(name).upper() for name in args.secret_env_names)
     extra_names = os.environ.get(SECRET_ENV_NAMES_VAR, "")
@@ -101,8 +109,8 @@ def _configured_secret_names(args):
 
 
 def _build_model_client(args):
+    """CLI 负责把 provider 参数翻译成具体 client。"""
     provider = getattr(args, "provider", "openai")
-    # CLI 只负责把 provider 选择翻译成具体 client。
     # 真正的提示词格式、缓存支持、HTTP 协议差异，都封装在 models.py 里。
     if provider == "openai":
         model = _effective_model(args, provider)
@@ -139,6 +147,7 @@ def _build_model_client(args):
 
 
 def build_welcome(agent, model, host):
+    """欢迎界面，展示一些基本信息。根据终端宽度自动调整排版。"""
     width = max(68, min(shutil.get_terminal_size((80, 20)).columns, 84))
     inner = width - 4
     gap = 3
@@ -232,6 +241,7 @@ def build_agent(args):
 
 
 def build_arg_parser():
+    """构建命令行参数解析器，定义可用的参数和选项，以及它们的默认值和帮助信息。"""
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         description="Minimal coding agent for Ollama, OpenAI-compatible, or Anthropic-compatible models.",
@@ -265,6 +275,10 @@ def build_arg_parser():
 
 
 def main(argv=None):
+    """ 
+        入口函数，解析参数，构建 agent（旧的、新的）
+        调用`ask()`，进入运行时主循环
+    """
     args = build_arg_parser().parse_args(argv)
     agent = build_agent(args)
 

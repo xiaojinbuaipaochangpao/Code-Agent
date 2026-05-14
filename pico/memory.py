@@ -41,6 +41,11 @@ DURABLE_TOPIC_DEFAULTS = {
 
 
 def default_memory_state():
+    """
+        小而结构化的状态：
+            Working Memory：当前任务摘要、最近文件、文件摘要
+            Episodic Notes：读文件摘要、过程短结论、工具失败后的提示
+    """
     # 用一个小而结构化的状态，而不是一大段自由文本摘要。
     return {
         "working": {
@@ -57,6 +62,7 @@ def default_memory_state():
 
 
 class DurableMemoryStore:
+    """DurableMemory：项目约定、关键决策、依赖事实、用户偏好"""
     def __init__(self, root):
         self.root = Path(root)
         self.index_path = self.root / "MEMORY.md"
@@ -66,6 +72,10 @@ class DurableMemoryStore:
         return [topic["topic"] for topic in self.load_index()]
 
     def load_index(self):
+        """
+            读取 Durable Memory 的索引文件 MEMORY.md,
+            解析出每个 topic 的标题、摘要和标签等元信息。
+        """
         if not self.index_path.exists():
             return []
         lines = self.index_path.read_text(encoding="utf-8").splitlines()
@@ -95,6 +105,9 @@ class DurableMemoryStore:
         return topics
 
     def load_topic_notes(self, topic):
+        """
+            读取 Durable Memory 的某个 topic 文件，并解析出里面的 notes。
+        """
         path = self.topics_dir / f"{topic}.md"
         if not path.exists():
             return []
@@ -125,6 +138,7 @@ class DurableMemoryStore:
 
     @staticmethod
     def _subject_key(text):
+        """从一条长期记忆文本里提取“主语 key”，用于判断新旧记忆是不是在说同一个对象。"""
         text = str(text).strip()
         patterns = (
             r"^(.+?)\s+is\s+.+$",
@@ -142,6 +156,11 @@ class DurableMemoryStore:
         return None
 
     def retrieval_candidates(self, query, limit=3):
+        """
+            从 durable memory 的 topic notes 中检索与 query 相关的长期记忆，
+            按“tag 命中 > 关键词重合数 > 时间新近度”排序，
+            最多返回 limit 条。
+        """
         query_tokens = _tokenize(query)
         ranked = []
         for topic in self.load_index():
@@ -159,6 +178,10 @@ class DurableMemoryStore:
         return [note for _, note in ranked[:limit]]
 
     def _write_index(self, topics):
+        """
+            把 Durable Memory 的索引信息写回 MEMORY.md 文件。
+            索引信息：topic、title、summary、tags
+        """
         self.root.mkdir(parents=True, exist_ok=True)
         self.topics_dir.mkdir(parents=True, exist_ok=True)
         lines = ["# Durable Memory Index", ""]
@@ -169,6 +192,10 @@ class DurableMemoryStore:
         self.index_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
     def _write_topic(self, topic, notes):
+        """
+            把某一类 durable memory 写成 .pico/memory/topics/{topic}.md 文件
+            包含 title、topic、summary、tags、updated_at 等元信息，以及 notes 列表。
+        """
         self.topics_dir.mkdir(parents=True, exist_ok=True)
         meta = DURABLE_TOPIC_DEFAULTS[topic]
         lines = [
@@ -186,6 +213,13 @@ class DurableMemoryStore:
         (self.topics_dir / f"{topic}.md").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
     def promote(self, promotions):
+        """
+            把一些工作记忆里的重要信息提升为 durable memory，写回磁盘以跨会话保存。
+            promotions 是一个 (topic, note_text) 列表，
+            note_text 是要提升的文本，topic 是它所属的主题类别。
+            同一 topic 下如果 note_text 的主语和之前某条记忆的主语相同，就覆盖更新；
+            否则就追加为新记忆。
+        """
         if not promotions:
             return [], []
         topics = {topic["topic"]: topic for topic in self.load_index()}
@@ -225,6 +259,7 @@ class DurableMemoryStore:
 
 
 def _ensure_list(value):
+    """确保输入是一个列表，如果是单个值就包装成列表，如果是 None 或空字符串就返回空列表。"""
     if isinstance(value, list):
         return value
     if isinstance(value, tuple):
@@ -237,6 +272,7 @@ def _ensure_list(value):
 
 
 def _dedupe_preserve_order(items):
+    """在保持原有顺序的基础上去重，适用于小列表。"""
     seen = set()
     result = []
     for item in items:
@@ -248,6 +284,7 @@ def _dedupe_preserve_order(items):
 
 
 def resolve_workspace_path(raw_path, workspace_root=None):
+    """把用户输入的路径解析成绝对路径，并确保它在 workspace_root 目录下。"""
     path = Path(str(raw_path))
     if workspace_root is None:
         return path
@@ -263,6 +300,7 @@ def resolve_workspace_path(raw_path, workspace_root=None):
 
 
 def canonicalize_path(raw_path, workspace_root=None):
+    """把用户输入的路径规范化成相对于 workspace_root 的路径字符串"""
     resolved = resolve_workspace_path(raw_path, workspace_root)
     if resolved is None:
         return Path(str(raw_path)).as_posix()
@@ -273,6 +311,10 @@ def canonicalize_path(raw_path, workspace_root=None):
 
 
 def file_freshness(raw_path, workspace_root=None):
+    """
+        以文件内容做哈希，计算文件的新旧程度，
+        用来判断文件摘要是否过期。
+    """
     resolved = resolve_workspace_path(raw_path, workspace_root)
     if resolved is None or not resolved.exists() or not resolved.is_file():
         return None
@@ -280,10 +322,12 @@ def file_freshness(raw_path, workspace_root=None):
 
 
 def _tokenize(text):
+    """把文本切成小写的单词 token，去掉标点符号，适用于简单的关键词匹配。"""
     return {token.lower() for token in re.findall(r"[A-Za-z0-9_]+", str(text))}
 
 
 def _parse_timestamp(value):
+    """把字符串解析成时间戳，适用于比较新旧程度。"""
     if not value:
         return 0.0
     try:
@@ -293,6 +337,10 @@ def _parse_timestamp(value):
 
 
 def _normalize_note(note, index):
+    """
+        数据清洗函数，把字符串、异常值或旧格式 dict 
+        统一转换成带 text/tags/source/created_at/note_index/kind 的标准 note
+    """
     if isinstance(note, str):
         text = clip(note.strip(), 500)
         return {
@@ -332,6 +380,7 @@ def _normalize_note(note, index):
 
 
 def normalize_memory_state(state, workspace_root=None):
+    """整理成 runtime 可直接使用的标准 memory state"""
     if state is None:
         state = default_memory_state()
     elif not isinstance(state, dict):
@@ -425,6 +474,7 @@ def normalize_memory_state(state, workspace_root=None):
 
 
 def set_task_summary(state, summary, workspace_root=None):
+    """更新当前任务摘要，保持在 300 字以内"""
     state = normalize_memory_state(state, workspace_root)
     state["working"]["task_summary"] = clip(str(summary).strip(), 300)
     state["task"] = state["working"]["task_summary"]
@@ -432,6 +482,7 @@ def set_task_summary(state, summary, workspace_root=None):
 
 
 def remember_file(state, path, workspace_root=None):
+    """把刚接触的文件放到最近文件列表里，保持在 WORKING_FILE_LIMIT 个以内"""
     state = normalize_memory_state(state, workspace_root)
     path = canonicalize_path(path, workspace_root).strip()
     if not path:
@@ -444,6 +495,7 @@ def remember_file(state, path, workspace_root=None):
 
 
 def append_note(state, text, tags=(), source="", created_at=None, workspace_root=None, kind="episodic"):
+    """追加一条笔记，保持在 EPISODIC_NOTE_LIMIT 条以内。"""
     state = normalize_memory_state(state, workspace_root)
     text = clip(str(text).strip(), 500)
     if not text:
@@ -467,7 +519,9 @@ def append_note(state, text, tags=(), source="", created_at=None, workspace_root
     state["episodic_notes"] = notes[-EPISODIC_NOTE_LIMIT:]
     state["notes"] = [item["text"] for item in state["episodic_notes"]]
     return state
+
 def set_file_summary(state, path, summary, workspace_root=None):
+    """为一个文件设置短摘要，保持在 500 字以内。"""
     state = normalize_memory_state(state, workspace_root)
     path = canonicalize_path(path, workspace_root).strip()
     summary = clip(str(summary).strip(), 500)
@@ -482,6 +536,7 @@ def set_file_summary(state, path, summary, workspace_root=None):
 
 
 def invalidate_file_summary(state, path, workspace_root=None):
+    """使一个文件的摘要失效。"""
     state = normalize_memory_state(state, workspace_root)
     path = canonicalize_path(path, workspace_root).strip()
     if not path:
@@ -491,6 +546,7 @@ def invalidate_file_summary(state, path, workspace_root=None):
 
 
 def invalidate_stale_file_summaries(state, workspace_root=None):
+    """使所有过期的文件摘要失效，返回被失效的文件列表。"""
     state = normalize_memory_state(state, workspace_root)
     invalidated = []
     for path, summary in list(state["file_summaries"].items()):
@@ -503,6 +559,7 @@ def invalidate_stale_file_summaries(state, workspace_root=None):
 
 
 def summarize_read_result(result, limit=180):
+    """文件短摘要"""
     # 我们不会把完整文件内容塞进记忆层，
     # 这里只保留足够提醒下一轮“刚刚读到了什么”的短摘要。
     lines = [line.strip() for line in str(result).splitlines() if line.strip()]
@@ -517,6 +574,8 @@ def summarize_read_result(result, limit=180):
 
 
 def retrieval_candidates(state, query, limit=3, workspace_root=None):
+    """从 Episodic Notes 和 durable memory 里检索与 query 相关的记忆，
+        按“tag 命中 > 关键词重合数 > 时间新近度”排序，最多返回 limit 条。"""
     state = normalize_memory_state(state, workspace_root)
     query_tokens = _tokenize(query)
     ranked = []
@@ -548,6 +607,7 @@ def retrieval_candidates(state, query, limit=3, workspace_root=None):
 
 
 def retrieval_view(state, query, limit=3, workspace_root=None):
+    """把 retrieval_candidates 的结果渲染成给模型看的文本列表。"""
     candidates = retrieval_candidates(state, query, limit=limit, workspace_root=workspace_root)
     lines = ["Relevant memory:"]
     if not candidates:
@@ -559,6 +619,11 @@ def retrieval_view(state, query, limit=3, workspace_root=None):
 
 
 def render_memory_text(state, workspace_root=None):
+    """
+        渲染 Memory，
+        包括当前任务摘要、最近文件、文件短摘要，
+        以及 Episodic Notes 的数量和 Durable Topics 的列表等信息，供模型查看。
+    """
     state = normalize_memory_state(state, workspace_root)
     # 这里渲染的是给模型看的紧凑“仪表盘”，不是完整回放。
     # 笔记正文默认不展开，只有在相关召回时才按需拿出来。
@@ -587,6 +652,7 @@ def render_memory_text(state, workspace_root=None):
 
 
 def is_effectively_empty(state, workspace_root=None):
+    """判断一个 Working Memory 和 Episodic Notes 是否“实际上是空的”，即没有有意义的内容可以回忆。"""
     state = normalize_memory_state(state, workspace_root)
     return (
         not str(state["working"]["task_summary"]).strip()
@@ -597,6 +663,7 @@ def is_effectively_empty(state, workspace_root=None):
 
 
 class LayeredMemory:
+    """封装 Working Memory、Episodic Notes 和 Durable Memory 的操作"""
     def __init__(self, state=None, workspace_root=None):
         self.workspace_root = workspace_root
         self.state = normalize_memory_state(state, workspace_root)

@@ -62,9 +62,11 @@ TOOL_EXAMPLES = {
 
 
 def build_tool_registry(agent):
+    """为当前 Agent 构建工具清单"""
     # 工具不是动态发现的，而是显式注册的。
     # 这样模型看到的是一个有边界、可审计的动作集合。
     tools = {
+        # 新增 run 字段，绑定具体的执行函数
         name: {**spec, "run": partial(_TOOL_RUNNERS[name], agent)}
         for name, spec in BASE_TOOL_SPECS.items()
     }
@@ -76,6 +78,7 @@ def build_tool_registry(agent):
 
 
 def tool_example(name):
+    """调用格式"""
     return TOOL_EXAMPLES.get(name, "")
 
 
@@ -175,6 +178,10 @@ def tool_read_file(agent, args):
 
 
 def tool_search(agent, args):
+    """
+        在工作区中查找包含 pattern 的文件内容行。
+        返回 文件路径:行号:匹配到的那一行内容
+    """
     pattern = str(args.get("pattern", "")).strip()
     if not pattern:
         raise ValueError("pattern must not be empty")

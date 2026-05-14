@@ -24,6 +24,7 @@ def now():
 
 
 def clip(text, limit=MAX_TOOL_OUTPUT):
+    """保留开头，截掉末尾，用于长内容、日志、工具输出"""
     text = str(text)
     if len(text) <= limit:
         return text
@@ -31,6 +32,7 @@ def clip(text, limit=MAX_TOOL_OUTPUT):
 
 
 def middle(text, limit):
+    """保留开头和结尾，截掉中间，用于路径、名称、单行展示"""
     text = str(text).replace("\n", " ")
     if len(text) <= limit:
         return text
@@ -53,6 +55,11 @@ class WorkspaceContext:
 
     @classmethod
     def build(cls, cwd, repo_root_override=None):
+        """工作区上下文： 
+            cwd当前工作目录
+            Git信息(Git仓库根目录,当前分支,默认分支,工作区状态,最近5条提交)
+            高价值的项目文档
+        """
         cwd = Path(cwd).resolve()
 
         def git(args, fallback=""):
@@ -100,6 +107,7 @@ class WorkspaceContext:
         )
 
     def text(self):
+        """工作区摘要"""
         # 这段文本会被塞进 prompt prefix，作为相对稳定的基线上下文。
         commits = "\n".join(f"- {line}" for line in self.recent_commits) or "- none"
         docs = "\n".join(f"- {path}\n{snippet}" for path, snippet in self.project_docs.items()) or "- none"
@@ -120,6 +128,7 @@ class WorkspaceContext:
         ).strip()
 
     def fingerprint(self):
+        """工作区上下文排序后取哈希，用于判断仓库状态是否发生了足够大的变化，从而决定是否需要重建缓存中的 prompt prefix。"""
         # 这个指纹用来判断仓库状态是否发生了足够大的变化，
         # 从而决定是否需要重建缓存中的 prompt prefix。
         payload = {

@@ -31,6 +31,7 @@ RELEVANT_MEMORY_LIMIT = 3
 
 
 def _tail_clip(text, limit):
+    """从尾部裁剪文本，使其不超过指定字符数，超出部分用省略号表示。"""
     text = str(text)
     if limit <= 0:
         return ""
@@ -45,6 +46,7 @@ def _tail_clip(text, limit):
 class SectionRender:
     raw: str
     budget: int
+    # 呈现给模型的文本，通常是 raw 的裁剪版本。
     rendered: str
     details: dict | None = None
 
@@ -71,7 +73,9 @@ class ContextManager:
         self.section_budgets = dict(DEFAULT_SECTION_BUDGETS)
         if section_budgets:
             self.section_budgets.update({str(key): int(value) for key, value in section_budgets.items()})
+        # _section_floor_overrides 是__init__ 初始化方法里动态挂到对象上的实例字段 => 内部使用字段
         self._section_floor_overrides = {str(key): int(value) for key, value in (section_floors or {}).items()}
+        # 预算底线，永远不裁剪到这个数值以下。默认是预算的 1/4。
         self.section_floors = self._compute_section_floors()
         self.reduction_order = tuple(reduction_order or DEFAULT_REDUCTION_ORDER)
 
@@ -88,7 +92,7 @@ class ContextManager:
         - 输出：`(prompt, metadata)`。
           `prompt` 是最终发送给模型的文本；
           `metadata` 记录了每个 section 的原始长度、裁剪后的长度、是否触发了
-          预算收缩等信息，后续会进入 trace/report，便于解释这轮 prompt
+          预算收缩等信息，后续会进入 trace/report ，便于解释这轮 prompt
           是怎么被拼出来的。
 
         在 agent 链路里的位置：
@@ -182,6 +186,7 @@ class ContextManager:
         return prompt, metadata
 
     def _render_sections_without_reduction(self, section_texts, selected_notes=None):
+        """未触发压缩时呈现各部分内容，主要用于调试和分析每个 section 的原始长度。"""
         selected_notes = selected_notes or []
         relevant_lines = ["Relevant memory:"]
         if selected_notes:
@@ -216,6 +221,7 @@ class ContextManager:
         }
 
     def _compute_section_floors(self):
+        """计算每个 section 的预算底线，默认是预算的 1/4，但不低于 20 字。"""
         floors = {
             section: max(20, int(budget) // 4)
             for section, budget in self.section_budgets.items()
@@ -224,6 +230,17 @@ class ContextManager:
         return floors
 
     def _render_sections(self, section_texts, budgets, selected_notes=None):
+        """
+            prefix/memory        超出预算直接裁剪
+            relevant_memory      多条笔记平分预算
+            history              优先保留最近的历史，老历史能放就放，放不下就压缩或丢弃
+            (   
+                老的 read_file ：重复读取同一文件，只保留一次；
+                老的 tool ：压缩成一行工具摘要
+                老的普通对话：每项只保留 60 字符
+            )
+            current_request      原样保留
+        """
         rendered = {}
         for section in SECTION_ORDER:
             budget = budgets.get(section)
@@ -241,6 +258,7 @@ class ContextManager:
         return rendered
 
     def _render_relevant_memory(self, selected_notes, budget):
+        """相关记忆平分预算，避免一条超长笔记把其他笔记都挤掉。"""
         header = "Relevant memory:"
         note_texts = [str(note.get("text", "")) for note in selected_notes if str(note.get("text", "")).strip()]
         raw_lines = [header] + [f"- {text}" for text in note_texts]
@@ -288,6 +306,7 @@ class ContextManager:
         )
 
     def _per_note_budget(self, budget, note_count, header):
+        """每条 note 可用字符数 = (总预算 - header 成本 - 每条 note 的格式成本) / note 数量"""
         if note_count <= 0:
             return 0
         overhead = len(header) + 3 * note_count
@@ -295,6 +314,7 @@ class ContextManager:
         return max(1, usable // note_count)
 
     def _render_history_section(self, budget):
+        """优先保留最近的历史，老历史能放就放，放不下就压缩或丢弃。"""
         history = list(getattr(self.agent, "session", {}).get("history", []))
         raw = self._raw_history_text(history)
         if not history:
@@ -359,6 +379,12 @@ class ContextManager:
         )
 
     def _compressed_history_entries(self, history, recent_start):
+        """
+            最近历史：原样渲染得更长，每项最多 900 字符
+            老的 read_file ：重复读同一文件，只保留一次；如果有文件摘要，优先使用摘要
+            老的 tool ：压缩成一行工具摘要
+            老的普通对话：每项只保留 60 字符
+        """
         entries = []
         seen_older_reads = set()
         details = {
@@ -405,6 +431,7 @@ class ContextManager:
         return entries, details
 
     def _reusable_file_summary(self, path):
+        """如果之前读过同一文件，并且有摘要，就返回这个摘要。"""
         memory = getattr(self.agent, "memory", None)
         if memory is None or not hasattr(memory, "to_dict"):
             return ""
@@ -415,6 +442,7 @@ class ContextManager:
         return str(summary.get("summary", "")).strip()
 
     def _summarize_old_tool_item(self, item):
+        """把老的工具调用压缩成一行摘要，格式是：工具名 + 重要参数摘要 + 内容摘要。"""
         if item["name"] == "run_shell":
             command = str(item["args"].get("command", "")).strip() or "shell"
             lines = [line.strip() for line in str(item.get("content", "")).splitlines() if line.strip()]
@@ -423,6 +451,7 @@ class ContextManager:
         return self._render_history_item(item, 60)[0]
 
     def _raw_history_text(self, history):
+        """把历史记录渲染成纯文本，主要用于计算原始长度和调试。"""
         if not history:
             return "Transcript:\n- empty"
         lines = []
@@ -435,6 +464,7 @@ class ContextManager:
         return "\n".join(["Transcript:", *lines])
 
     def _render_history_item(self, item, line_limit):
+        """把历史记录项渲染成文本行，工具调用会有特殊格式。"""
         if item["role"] == "tool":
             prefix = f"[tool:{item['name']}] {json.dumps(item['args'], sort_keys=True)}"
             content = _tail_clip(item["content"], max(20, line_limit))
@@ -454,6 +484,20 @@ class ContextManager:
         ).strip()
 
     def _metadata(self, prompt, rendered, budgets, reduction_log, selected_notes, user_message, section_texts):
+        """
+            生成 metadata ，记录每个 section 的原始长度、裁剪后的长度、预算信息，以及相关记忆和历史的细节。
+             - prompt_chars: 最终 prompt 的字符数
+             - prompt_budget_chars: 总预算字符数
+             - prompt_over_budget: 是否超出预算
+             - section_order: section 的固定顺序
+             - section_budgets: 每个 section 的预算字符数（current_request 没有预算）
+             - sections: 每个 section 的原始字符数、预算字符数、渲染后字符数，以及相关细节
+             - budget_reductions: 记录每次预算收缩的日志，包括哪个 section 被收缩了，收缩前后多少字符，溢出多少字符
+             - reduction_order: 预算收缩的优先级顺序
+             - relevant_memory: 相关记忆的选中笔记、渲染笔记、预算等细节
+             - history: 历史的原始长度、渲染长度，以及压缩细节（比如保留了多少最近历史，压缩了多少工具调用等）
+             - current_request: 当前请求的原始文本、渲染文本、占用的字符数等信息
+        """
         section_metadata = {}
         for section in SECTION_ORDER[:-1]:
             section_metadata[section] = {

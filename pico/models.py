@@ -13,6 +13,10 @@ import urllib.request
 
 
 class FakeModelClient:
+    """
+    一个用于测试的假模型客户端。
+    它接受一个预设的输出列表，每次调用 complete() 就返回列表中的下一个输出。
+    """
     def __init__(self, outputs):
         self.outputs = list(outputs)
         self.prompts = []
@@ -29,6 +33,7 @@ class FakeModelClient:
 
 
 class OllamaModelClient:
+    """一个用于对接本地部署的 Ollama 模型的客户端。"""
     def __init__(self, model, host, temperature, top_p, timeout):
         self.model = model
         self.host = host.rstrip("/")
@@ -80,6 +85,10 @@ class OllamaModelClient:
 
 
 def _normalize_versioned_base_url(base_url):
+    """
+    把 base_url 规范化成以 /v1 结尾的形式，
+    方便后续拼接 /responses 或 /messages 等路径。
+    """
     base = str(base_url).rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
@@ -87,6 +96,7 @@ def _normalize_versioned_base_url(base_url):
 
 
 def _extract_openai_text(data):
+    """从 OpenAI-compatible 的响应里抽取文本输出。"""
     if data.get("output_text"):
         return data["output_text"]
 
@@ -114,6 +124,7 @@ def _extract_openai_text(data):
 
 
 def _extract_openai_text_from_sse(body_text):
+    """从 OpenAI-compatible 的 SSE 响应里抽取文本输出。"""
     last_response = None
     deltas = []
     for line in body_text.splitlines():
@@ -164,6 +175,7 @@ def _extract_openai_text_from_sse(body_text):
 
 
 def _extract_openai_response_from_sse(body_text):
+    """从 OpenAI-compatible 的 SSE 响应里抽取文本输出和最终 response 元数据。"""
     last_response = None
     deltas = []
     for line in body_text.splitlines():
@@ -205,6 +217,10 @@ def _extract_openai_response_from_sse(body_text):
 
 
 def _extract_usage_cache_details(data):
+    """
+    从不同 OpenAI-compatible 返回格式里提取 token 用量和缓存命中信息，
+    并统一成项目内部格式。
+    """
     # 把不同 OpenAI-compatible 返回里的 usage 字段整理成统一结构，
     # 让 runtime/trace/report 不需要关心 provider 细节。
     usage = data.get("usage") or {}
@@ -242,7 +258,7 @@ class OpenAICompatibleModelClient:
         细节都包起来，对上层暴露统一的 `complete()` 行为。
 
         输入 / 输出：
-        - 输入：完整 prompt、最大输出 token，以及可选的 prompt cache 参数
+        - 输入：完整 prompt、最大输出 token ，以及可选的 prompt cache 参数
         - 输出：模型最终文本；同时把 usage / cached_tokens 等元数据写进
           `self.last_completion_metadata`
 
@@ -354,6 +370,7 @@ def _extract_anthropic_text(data):
 
 
 class AnthropicCompatibleModelClient:
+    """一个用于对接 Anthropic-compatible 模型的客户端。"""
     def __init__(self, model, base_url, api_key, temperature, timeout):
         self.model = model
         self.base_url = _normalize_versioned_base_url(base_url)
