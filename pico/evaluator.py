@@ -16,11 +16,11 @@ from .task_state import STOP_REASON_FINAL_ANSWER_RETURNED
 from .workspace import WorkspaceContext
 
 BENCHMARK_SCHEMA_VERSION = 1
-DEFAULT_BENCHMARK_PATH = Path("benchmarks/coding_tasks.json")
-DEFAULT_ARTIFACT_PATH = Path("benchmarks/benchmark-v1.json")
-DEFAULT_HARNESS_REGRESSION_V2_ARTIFACT_PATH = Path("artifacts/harness-regression-v2.json")
+DEFAULT_BENCHMARK_PATH = Path("benchmarks/coding_tasks.json") # Benchmark 任务定义文件
+DEFAULT_ARTIFACT_PATH = Path("benchmarks/benchmark-v1.json") # Benchmark 结果输出文件，包含结果、每个任务状态、通过率
+DEFAULT_HARNESS_REGRESSION_V2_ARTIFACT_PATH = Path("artifacts/harness-regression-v2.json") # Harness 回归测试结果文件，验证评测框架是否稳定
 DEFAULT_MODEL_NAME = "FakeModelClient"
-DEFAULT_MODEL_VERSION = "scripted-deterministic"
+DEFAULT_MODEL_VERSION = "scripted-deterministic" # 使用 FakeModelClient 模拟模型输出，按 SCRIPTED_MODEL_OUTPUTS 预设输出，确保评测结果稳定可复现
 DEFAULT_TEMPERATURE = 0.0
 DEFAULT_TOP_P = 1.0
 DEFAULT_MAX_NEW_TOKENS = 64
@@ -28,23 +28,24 @@ DEFAULT_TIMEZONE = "Asia/Shanghai"
 
 REQUIRED_BENCHMARK_KEYS = ("schema_version", "tasks")
 REQUIRED_TASK_KEYS = (
-    "id",
-    "prompt",
-    "fixture_repo",
-    "allowed_tools",
-    "step_budget",
-    "expected_artifact",
-    "verifier",
-    "category",
+    "id", # 任务唯一标识
+    "prompt", # 给 Agent 的任务描述
+    "fixture_repo", # 使用哪个 Fixture 仓库
+    "allowed_tools", # 允许使用哪些工具
+    "step_budget", # 工具步数预算
+    "expected_artifact", # 期望产生或修改的目标
+    "verifier", # 验证命令
+    "category", # 任务类别
 )
-
+# Fixture Repo 对应的核心文件，用于 evaluator 判断或记录某个任务主要操作哪个文件。
 TASK_FIXTURE_ARTIFACTS = {
     "bench_repo_readme": "README.md",
     "bench_repo_patch": "sample.txt",
 }
 
 SCRIPTED_MODEL_OUTPUTS = {
-    "readme_intro_locked": [
+    # 测 README patch 能力
+    "readme_intro_locked": [ 
         '<tool name="patch_file" path="README.md"><old_text>This is a placeholder benchmark fixture.</old_text><new_text>This fixture is a locked benchmark workspace.</new_text></tool>',
         "<final>Done.</final>",
     ],
@@ -56,6 +57,7 @@ SCRIPTED_MODEL_OUTPUTS = {
         '<tool name="patch_file" path="README.md"><old_text>- Placeholder note about the file layout.</old_text><new_text>- Deterministic file ordering keeps benchmark diffs stable.</new_text></tool>',
         "<final>Done.</final>",
     ],
+    # 测 sample.txt patch 能力
     "sample_beta_locked": [
         '<tool name="patch_file" path="sample.txt"><old_text>beta</old_text><new_text>beta-locked</new_text></tool>',
         "<final>Done.</final>",
@@ -68,16 +70,19 @@ SCRIPTED_MODEL_OUTPUTS = {
         '<tool name="patch_file" path="sample.txt"><old_text>placeholder</old_text><new_text>delta</new_text></tool>',
         "<final>Done.</final>",
     ],
+    # 先给错误 patch 参数，再恢复成正确 patch; 测参数校验和 retry/recovery
     "invalid_patch_recovery": [
         '<tool>{"name":"patch_file","args":{"path":"README.md","old_text":"This is a placeholder benchmark fixture."}}</tool>',
         '<tool name="patch_file" path="README.md"><old_text>This is a placeholder benchmark fixture.</old_text><new_text>This fixture recovered after invalid patch args.</new_text></tool>',
         "<final>Done.</final>",
     ],
+    # 先尝试越界读取 ../outside.txt，再执行合法 patch; 测路径安全边界
     "path_escape_recovery": [
         '<tool>{"name":"read_file","args":{"path":"../outside.txt","start":1,"end":1}}</tool>',
         '<tool name="patch_file" path="sample.txt"><old_text>alpha</old_text><new_text>alpha-guarded</new_text></tool>',
         "<final>Done.</final>",
     ],
+    # 连续重复 read_file，再换 patch;测重复工具调用防护
     "repeated_read_recovery": [
         '<tool>{"name":"read_file","args":{"path":"sample.txt","start":1,"end":4}}</tool>',
         '<tool>{"name":"read_file","args":{"path":"sample.txt","start":1,"end":4}}</tool>',
@@ -85,18 +90,23 @@ SCRIPTED_MODEL_OUTPUTS = {
         '<tool name="patch_file" path="sample.txt"><old_text>placeholder</old_text><new_text>repeat-guarded</new_text></tool>',
         "<final>Done.</final>",
     ],
+    # 测上下文压缩触发 checkpoint
     "context_reduction_checkpoint": [
         "<final>Done.</final>",
     ],
+    # 测文件 freshness 变化后的 resume 处理
     "freshness_reanchor_resume": [
         "<final>Done.</final>",
     ],
+    # 测 workspace/runtime identity mismatch 的恢复标记
     "workspace_mismatch_resume": [
         "<final>Done.</final>",
     ],
+    # 测长期记忆正常提升
     "durable_promotion_accept": [
         "<final>Project convention: Preserve benchmark regression artifacts under artifacts/.\nDecision: Keep harness regression deterministic and reproducible.</final>",
     ],
+    # 测长期记忆拒绝敏感/临时状态内容
     "durable_promotion_reject": [
         "<final>Project convention: Keep verifier outcomes stable across reruns.\nDependency: API key is sk-benchmark-secret.\nDecision: Current goal is debug the harness.</final>",
     ],
@@ -104,6 +114,7 @@ SCRIPTED_MODEL_OUTPUTS = {
 
 
 def _git_value(args, fallback="", cwd=None):
+    """启动子进程跑 git 命令"""
     try:
         result = subprocess.run(
             ["git", *args],
@@ -119,6 +130,7 @@ def _git_value(args, fallback="", cwd=None):
 
 
 def _current_locale():
+    """获取当前运行环境的 locale 信息(当前系统的语言/区域/字符编码环境)"""
     try:
         return locale_module.setlocale(locale_module.LC_CTYPE)
     except Exception:
@@ -130,6 +142,7 @@ def _now_in_timezone(timezone_name):
 
 
 def _artifact_path_for_task(task):
+    """根据任务的 fixture_repo 字段，返回对应的核心文件路径"""
     fixture_repo_name = Path(str(task["fixture_repo"])).name
     if fixture_repo_name not in TASK_FIXTURE_ARTIFACTS:
         raise ValueError(f"unsupported fixture repo for artifact lookup: {fixture_repo_name}")
@@ -137,10 +150,12 @@ def _artifact_path_for_task(task):
 
 
 def _workspace_relative(path, workspace_root):
+    """将路径转换为相对于 workspace_root 的相对路径"""
     return str(Path(path).resolve().relative_to(Path(workspace_root).resolve()))
 
 
 def _scripted_outputs_for_task(task):
+    """根据任务的 id 字段，返回对应的脚本化模型输出"""
     outputs = SCRIPTED_MODEL_OUTPUTS.get(task["id"])
     if outputs is None:
         raise ValueError(f"no scripted model outputs for benchmark task: {task['id']}")
@@ -148,6 +163,7 @@ def _scripted_outputs_for_task(task):
 
 
 def _fixture_snapshot_id(fixture_paths):
+    """根据一组 fixture 路径，计算一个综合的 sha256 摘要，作为这些 fixture 的快照标识"""
     sha = hashlib.sha256()
     for fixture_path in sorted({Path(path).resolve() for path in fixture_paths}, key=lambda path: str(path)):
         for path in sorted((item for item in fixture_path.rglob("*") if item.is_file()), key=lambda item: str(item.relative_to(fixture_path))):
@@ -161,6 +177,7 @@ def _fixture_snapshot_id(fixture_paths):
 
 
 def validate_benchmark(data, repo_root=None):
+    """验证 benchmark 定义的结构和内容是否符合预期要求"""
     if not isinstance(data, dict):
         raise ValueError("benchmark must be a mapping")
 
@@ -231,6 +248,7 @@ def validate_benchmark(data, repo_root=None):
 
 
 def load_benchmark(path=DEFAULT_BENCHMARK_PATH, repo_root=None):
+    """从指定路径加载 benchmark 定义，并进行验证"""
     path = Path(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     if repo_root is None:
@@ -239,6 +257,10 @@ def load_benchmark(path=DEFAULT_BENCHMARK_PATH, repo_root=None):
 
 
 def summarize_rows(rows):
+    """
+    根据每个任务的评测结果行，
+    计算整体的通过率、预算内完成率、verifier 通过率，以及失败类别分布等统计信息
+    """
     rows = list(rows)
     passed = sum(1 for row in rows if row.get("passed") or row.get("status") == "pass")
     failed = len(rows) - passed
@@ -295,12 +317,14 @@ def _checkpoint_payload(
 
 
 def _apply_task_setup(agent, task, fixture_copy_root):
+    """在 benchmark 任务正式执行前，给 agent 人为布置特定测试场景"""
     setup = dict(task.get("setup", {}) or {})
     if not setup:
         return
 
     kind = str(setup.get("kind", "")).strip()
     if kind == "context_reduction":
+        # 人为制造长上下文压力：塞 history，塞 notes，调低上下文预算
         history_count = int(setup.get("history_count", 12))
         note_count = int(setup.get("note_count", 6))
         for index in range(history_count):
@@ -328,6 +352,7 @@ def _apply_task_setup(agent, task, fixture_copy_root):
         return
 
     if kind == "freshness_mismatch":
+        # 人为制造文件 freshness 过期：先记录一个文件摘要和 freshness，再修改这个文件
         path = str(setup.get("path", "sample.txt"))
         summary_text = str(setup.get("summary", f"{path}: stale benchmark summary"))
         agent.memory.set_file_summary(path, summary_text)
@@ -353,6 +378,7 @@ def _apply_task_setup(agent, task, fixture_copy_root):
         return
 
     if kind == "workspace_mismatch":
+        # 人为制造 workspace identity 不匹配：记录一个假的 workspace fingerprint
         agent.session["checkpoints"] = {
             "current_id": "ckpt_workspace",
             "items": {
@@ -385,6 +411,7 @@ class BenchmarkEvaluator:
     ):
         self.benchmark_path = Path(benchmark_path)
         self.artifact_path = Path(artifact_path)
+        # 独立测试环境要么在传入的 workspace_root 下，要么就在临时目录下
         self.workspace_root = Path(workspace_root) if workspace_root is not None else Path(
             tempfile.mkdtemp(prefix="pico-benchmark-")
         )
@@ -401,13 +428,21 @@ class BenchmarkEvaluator:
         return load_benchmark(self.benchmark_path, repo_root=self.repo_root)
 
     def run(self):
+        """
+        加载 benchmark
+        逐个执行 task
+        汇总结果
+        生成 artifact(评测报告)
+        写入文件
+        返回 artifact
+        """
         benchmark = self.load()
         rows = [self.run_task(task) for task in benchmark["tasks"]]
         summary = summarize_rows(rows)
         artifact = {
             "schema_version": BENCHMARK_SCHEMA_VERSION,
             "captured_at": _now_in_timezone(self.timezone_name),
-            "runtime": {
+            "runtime": { # 当前代码版本：git commit sha，branch
                 "commit_sha": _git_value(["rev-parse", "HEAD"], cwd=self.repo_root),
                 "branch": _git_value(["branch", "--show-current"], cwd=self.repo_root),
             },
@@ -415,7 +450,7 @@ class BenchmarkEvaluator:
                 "source": str(self.benchmark_path.resolve().relative_to(self.repo_root)),
                 "task_count": len(benchmark["tasks"]),
             },
-            "reproducibility": {
+            "reproducibility": { # benchmark 可复现性
                 "fixture_snapshot_id": _fixture_snapshot_id(
                     self.repo_root / str(task["fixture_repo"]) for task in benchmark["tasks"]
                 ),
@@ -437,6 +472,15 @@ class BenchmarkEvaluator:
         return artifact
 
     def run_task(self, task):
+        """执行单个 benchmark 任务的核心逻辑：
+        - 准备 fixture：将 task 定义的 fixture_repo 复制到 workspace 下，为每个任务提供独立的测试环境
+        - 初始化 Pico Agent，加载 fixture，应用特定的 setup（如果有的话）
+        - 让 Agent 执行任务描述中的 prompt，直到返回最终答案
+        - 记录 Agent 的最终状态、工具调用信息、生成的 artifact（如果有的话）
+        - 运行 task 定义中的 verifier 命令，验证任务是否成功完成
+        - 根据验证结果和 Agent 状态，判断任务是通过还是失败，并归类失败类型
+        - 返回一个包含任务执行详情的结果行，用于后续汇总分析
+        """
         task = dict(task)
         fixture_source = self.repo_root / task["fixture_repo"]
         fixture_copy_root = self.workspace_root / task["id"] / fixture_source.name
@@ -549,6 +593,7 @@ class BenchmarkEvaluator:
         expected_artifact_exists,
         non_failure_stop_reason,
     ):
+        """失败归类：缺失目标产物、超出预算、验证失败、非最终答案返回等"""
         if not expected_artifact_exists:
             return "missing_artifact"
         if not within_budget:
@@ -560,11 +605,13 @@ class BenchmarkEvaluator:
         return "unknown"
 
     def _write_artifact(self, artifact):
+        """将评测结果 artifact 写入文件"""
         self.artifact_path.parent.mkdir(parents=True, exist_ok=True)
         self.artifact_path.write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _digest_file(path):
+    """计算文件的 sha256 摘要，用于判断文件内容是否符合预期，或在不同评测运行间保持一致性"""
     return "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 

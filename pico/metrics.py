@@ -41,6 +41,7 @@ def _parse_iso8601(value):
 
 
 def aggregate_benchmark_artifact(path):
+    """Benchmark Artifact 聚合统计"""
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     rows = list(payload.get("rows", []))
     summary = dict(payload.get("summary", {}))
@@ -69,6 +70,7 @@ def aggregate_benchmark_artifact(path):
 
 
 def _infer_run_duration_ms(events):
+    """从事件列表中推断整个运行的持续时间"""
     finished = next((event for event in reversed(events) if event.get("event") == "run_finished"), None)
     if finished and finished.get("run_duration_ms") is not None:
         return float(finished["run_duration_ms"])
@@ -83,6 +85,7 @@ def _infer_run_duration_ms(events):
 
 
 def aggregate_run_artifacts(runs_root):
+    """从多个运行的 report.json 和 trace.jsonl 文件中聚合统计指标"""
     runs_root = Path(runs_root)
     run_dirs = sorted(path for path in runs_root.glob("*") if path.is_dir())
     reports = []
@@ -157,6 +160,7 @@ def aggregate_run_artifacts(runs_root):
 
 @contextmanager
 def _temporary_feature_flags(agent, updates):
+    """在上下文中临时更新 agent 的 feature_flags"""
     previous = dict(getattr(agent, "feature_flags", {}))
     merged = dict(previous)
     merged.update(updates)
@@ -168,6 +172,7 @@ def _temporary_feature_flags(agent, updates):
 
 
 def measure_feature_ablation_metrics(agent, user_message):
+    """测量不同 feature ablation 组合下的 prompt 和 metadata 指标"""
     variants = {
         "full": {},
         "no_context_reduction": {"context_reduction": False},
@@ -189,6 +194,10 @@ def measure_feature_ablation_metrics(agent, user_message):
 
 
 def build_stress_agent_metrics():
+    """
+    构建一个 agent，添加大量历史记录和记忆，
+    并测量在请求上下文压缩和记忆禁用两种极端情况下的 prompt 字符数和当前请求保留情况
+    """
     with tempfile.TemporaryDirectory(prefix="pico-metrics-") as temp_dir:
         workspace_root = Path(temp_dir)
         (workspace_root / "README.md").write_text("demo\n", encoding="utf-8")
@@ -225,6 +234,7 @@ class _MemoryExperimentModelClient(FakeModelClient):
         self.followup_reads = 0
 
     def complete(self, prompt, max_new_tokens, **kwargs):
+        """根据当前阶段和提示内容返回不同的响应，模拟一个需要依赖工具调用结果的记忆场景"""
         del max_new_tokens, kwargs
         self.prompts.append(prompt)
         self.last_completion_metadata = {}
@@ -254,6 +264,7 @@ class _MemoryExperimentModelClient(FakeModelClient):
 
 
 def _build_memory_experiment_agent(workspace_root, expected_fact, filename):
+    """构建一个用于记忆依赖实验的 Pico agent"""
     workspace = WorkspaceContext.build(workspace_root)
     store = SessionStore(workspace_root / ".pico" / "sessions")
     return Pico(
@@ -265,6 +276,7 @@ def _build_memory_experiment_agent(workspace_root, expected_fact, filename):
 
 
 def _set_irrelevant_memory(agent):
+    """在 agent 的记忆中设置与当前任务无关的信息，模拟记忆干扰的情况"""
     state = agent.memory.to_dict()
     state["episodic_notes"] = [
         {
@@ -282,6 +294,7 @@ def _set_irrelevant_memory(agent):
 
 
 def _run_memory_variant(mode):
+    """运行记忆依赖实验的一个变体，根据 mode 参数控制记忆功能的开启、关闭或干扰"""
     with tempfile.TemporaryDirectory(prefix="pico-memory-experiment-") as temp_dir:
         workspace_root = Path(temp_dir)
         (workspace_root / "README.md").write_text("demo\n", encoding="utf-8")

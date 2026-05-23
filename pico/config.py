@@ -9,6 +9,7 @@ ENV_KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _strip_quotes(value):
+    """去掉引号"""
     value = value.strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
         return value[1:-1]
@@ -16,6 +17,7 @@ def _strip_quotes(value):
 
 
 def _parse_env_line(line):
+    """解析 .env 文件中的一行"""
     line = line.strip()
     if not line or line.startswith("#"):
         return None
@@ -31,6 +33,7 @@ def _parse_env_line(line):
 
 
 def find_project_env(start):
+    """在 start 目录及其父目录中查找 .env 文件，返回第一个找到的路径，未找到则返回 None。"""
     current = Path(start).resolve()
     if current.is_file():
         current = current.parent
@@ -42,6 +45,7 @@ def find_project_env(start):
 
 
 def load_project_env(start, override=True):
+    """加载 start 目录及其父目录中的 .env 文件，返回一个 dict 包含加载的变量。"""
     env_path = find_project_env(start)
     if env_path is None:
         return {}
@@ -58,6 +62,7 @@ def load_project_env(start, override=True):
 
 
 def provider_env(name, legacy_names=(), default=""):
+    """获取模型后端提供者相关的环境变量值"""
     for env_name in (name, *legacy_names):
         value = os.environ.get(env_name)
         if value:
